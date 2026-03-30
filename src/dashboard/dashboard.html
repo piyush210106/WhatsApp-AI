@@ -1,0 +1,879 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WhatsApp AI Kernel — Command Center</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <script src="https://cdn.socket.io/4.8.1/socket.io.min.js"></script>
+    <style>
+        :root {
+            --bg-primary: #0d1117;
+            --bg-secondary: #161b22;
+            --bg-card: #1c2333;
+            --bg-card-hover: #222d3f;
+            --border: #30363d;
+            --border-glow: #2dd4bf33;
+            --text-primary: #e6edf3;
+            --text-secondary: #8b949e;
+            --text-muted: #484f58;
+            --accent-green: #2dd4bf;
+            --accent-emerald: #10b981;
+            --accent-amber: #f59e0b;
+            --accent-red: #f85149;
+            --accent-blue: #58a6ff;
+            --accent-purple: #bc8cff;
+            --radius: 12px;
+            --shadow: 0 4px 24px rgba(0,0,0,0.4);
+        }
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: 'Inter', -apple-system, sans-serif;
+            background: var(--bg-primary);
+            color: var(--text-primary);
+            min-height: 100vh;
+            overflow-x: hidden;
+        }
+
+        /* ═══ STATUS BAR ═══ */
+        .status-bar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 12px 24px;
+            background: var(--bg-secondary);
+            border-bottom: 1px solid var(--border);
+            position: sticky;
+            top: 0;
+            z-index: 100;
+            backdrop-filter: blur(12px);
+        }
+        .status-bar .brand {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            font-weight: 700;
+            font-size: 16px;
+        }
+        .status-bar .brand span.logo {
+            font-size: 22px;
+        }
+        .status-bar .brand span.sub {
+            font-size: 11px;
+            color: var(--text-secondary);
+            font-weight: 400;
+        }
+        .status-indicators {
+            display: flex;
+            gap: 20px;
+            align-items: center;
+        }
+        .indicator {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 12px;
+            color: var(--text-secondary);
+        }
+        .dot {
+            width: 8px; height: 8px;
+            border-radius: 50%;
+            display: inline-block;
+        }
+        .dot.green { background: var(--accent-green); box-shadow: 0 0 8px var(--accent-green); }
+        .dot.red { background: var(--accent-red); box-shadow: 0 0 8px var(--accent-red); }
+        .dot.amber { background: var(--accent-amber); box-shadow: 0 0 8px var(--accent-amber); animation: pulse 1.5s infinite; }
+        @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.4} }
+        .kill-btn {
+            background: transparent;
+            border: 1px solid var(--accent-red);
+            color: var(--accent-red);
+            padding: 6px 16px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-family: inherit;
+            font-size: 12px;
+            font-weight: 600;
+            transition: all 0.2s;
+        }
+        .kill-btn:hover { background: var(--accent-red); color: #fff; }
+        .kill-btn.paused { background: var(--accent-amber); border-color: var(--accent-amber); color: #000; }
+
+        /* ═══ TAB NAVIGATION ═══ */
+        .tab-nav {
+            display: flex;
+            gap: 2px;
+            padding: 8px 24px 0;
+            background: var(--bg-secondary);
+            border-bottom: 1px solid var(--border);
+            overflow-x: auto;
+        }
+        .tab-btn {
+            padding: 10px 18px;
+            background: transparent;
+            border: none;
+            color: var(--text-secondary);
+            font-family: inherit;
+            font-size: 13px;
+            font-weight: 500;
+            cursor: pointer;
+            border-bottom: 2px solid transparent;
+            transition: all 0.2s;
+            white-space: nowrap;
+        }
+        .tab-btn:hover { color: var(--text-primary); background: var(--bg-card); }
+        .tab-btn.active {
+            color: var(--accent-green);
+            border-bottom-color: var(--accent-green);
+        }
+
+        /* ═══ TAB CONTENT ═══ */
+        .tab-content { display: none; padding: 20px 24px; }
+        .tab-content.active { display: block; }
+
+        /* ═══ LIVE TERMINAL ═══ */
+        #terminal {
+            background: #000;
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            padding: 16px;
+            height: 65vh;
+            overflow-y: auto;
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 12px;
+            line-height: 1.6;
+            scroll-behavior: smooth;
+        }
+        #terminal::-webkit-scrollbar { width: 6px; }
+        #terminal::-webkit-scrollbar-track { background: transparent; }
+        #terminal::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+        .log-line { padding: 2px 0; word-break: break-all; }
+        .log-line .ts { color: var(--text-muted); margin-right: 8px; }
+        .log-line.info .msg { color: #c9d1d9; }
+        .log-line.error .msg { color: var(--accent-red); }
+        .log-line.warn .msg { color: var(--accent-amber); }
+        .terminal-toolbar {
+            display: flex;
+            gap: 8px;
+            margin-bottom: 10px;
+        }
+        .terminal-toolbar input {
+            flex: 1;
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            padding: 8px 12px;
+            color: var(--text-primary);
+            font-family: inherit;
+            font-size: 13px;
+            outline: none;
+        }
+        .terminal-toolbar input:focus { border-color: var(--accent-green); }
+
+        /* ═══ CARDS ═══ */
+        .card-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+            gap: 16px;
+        }
+        .card {
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            padding: 20px;
+            transition: all 0.25s;
+        }
+        .card:hover { border-color: var(--border-glow); box-shadow: 0 0 20px var(--border-glow); }
+        .card h3 {
+            font-size: 14px;
+            font-weight: 600;
+            margin-bottom: 12px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .card .stat {
+            font-size: 28px;
+            font-weight: 700;
+            color: var(--accent-green);
+        }
+        .card .stat-label {
+            font-size: 11px;
+            color: var(--text-secondary);
+            margin-top: 4px;
+        }
+        .card .stat-row {
+            display: flex;
+            justify-content: space-between;
+            padding: 6px 0;
+            border-bottom: 1px solid var(--border);
+            font-size: 13px;
+        }
+        .card .stat-row:last-child { border-bottom: none; }
+        .card .stat-row .label { color: var(--text-secondary); }
+
+        /* ═══ WATERFALL BAR ═══ */
+        .waterfall-bar {
+            height: 8px;
+            background: var(--bg-secondary);
+            border-radius: 4px;
+            overflow: hidden;
+            margin-top: 8px;
+        }
+        .waterfall-bar .fill {
+            height: 100%;
+            border-radius: 4px;
+            transition: width 0.5s ease;
+        }
+        .fill.green { background: var(--accent-green); }
+        .fill.amber { background: var(--accent-amber); }
+        .fill.red { background: var(--accent-red); }
+
+        /* ═══ DATA TABLES ═══ */
+        .data-table {
+            width: 100%;
+            border-collapse: separate;
+            border-spacing: 0;
+            font-size: 13px;
+        }
+        .data-table th {
+            text-align: left;
+            padding: 10px 12px;
+            background: var(--bg-secondary);
+            color: var(--text-secondary);
+            font-weight: 600;
+            font-size: 11px;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            border-bottom: 1px solid var(--border);
+            position: sticky;
+            top: 0;
+        }
+        .data-table td {
+            padding: 10px 12px;
+            border-bottom: 1px solid var(--border);
+            color: var(--text-primary);
+            max-width: 250px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .data-table tr:hover td { background: var(--bg-card-hover); }
+        .sec-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            padding: 2px 8px;
+            border-radius: 4px;
+            font-size: 11px;
+            font-weight: 500;
+            cursor: pointer;
+            transition: all 0.15s;
+        }
+        .sec-badge.global { background: #10b98122; color: var(--accent-emerald); border: 1px solid var(--accent-emerald); }
+        .sec-badge.internal { background: #f8514922; color: var(--accent-red); border: 1px solid var(--accent-red); }
+        .sec-badge.cohort { background: #58a6ff22; color: var(--accent-blue); border: 1px solid var(--accent-blue); }
+        .sec-badge.null { background: var(--bg-secondary); color: var(--text-muted); border: 1px solid var(--border); }
+        .cohort-tag {
+            display: inline-block;
+            padding: 2px 10px;
+            border-radius: 12px;
+            font-size: 11px;
+            font-weight: 500;
+            margin: 2px;
+            background: var(--accent-blue);
+            color: #fff;
+        }
+        .table-container {
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            overflow: auto;
+            max-height: 60vh;
+        }
+
+        /* ═══ FORMS ═══ */
+        .form-row {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 12px;
+            flex-wrap: wrap;
+        }
+        .form-row input, .form-row textarea, .form-row select {
+            flex: 1;
+            min-width: 150px;
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 10px 14px;
+            color: var(--text-primary);
+            font-family: inherit;
+            font-size: 13px;
+            outline: none;
+            transition: border-color 0.2s;
+        }
+        .form-row input:focus, .form-row textarea:focus { border-color: var(--accent-green); }
+        .form-row textarea { min-height: 80px; resize: vertical; }
+        .btn {
+            padding: 10px 20px;
+            border: none;
+            border-radius: 8px;
+            font-family: inherit;
+            font-size: 13px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        .btn-primary { background: var(--accent-green); color: #000; }
+        .btn-primary:hover { background: #5eead4; transform: translateY(-1px); }
+        .btn-danger { background: transparent; border: 1px solid var(--accent-red); color: var(--accent-red); }
+        .btn-danger:hover { background: var(--accent-red); color: #fff; }
+        .btn-sm { padding: 5px 12px; font-size: 11px; }
+        .section-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 16px;
+        }
+        .section-header h2 {
+            font-size: 18px;
+            font-weight: 600;
+        }
+
+        /* ═══ QR PANEL ═══ */
+        .qr-panel {
+            text-align: center;
+            padding: 40px;
+        }
+        .qr-panel pre {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 8px;
+            line-height: 1;
+            color: var(--accent-green);
+            display: inline-block;
+            padding: 20px;
+            background: #000;
+            border-radius: var(--radius);
+            border: 2px solid var(--accent-green);
+        }
+
+        /* ═══ NOTIFICATION FEED ═══ */
+        .notif-item {
+            display: flex;
+            gap: 12px;
+            padding: 14px 16px;
+            border-bottom: 1px solid var(--border);
+            transition: background 0.15s;
+        }
+        .notif-item:hover { background: var(--bg-card-hover); }
+        .notif-item .badge {
+            padding: 2px 8px;
+            border-radius: 4px;
+            font-size: 10px;
+            font-weight: 700;
+            text-transform: uppercase;
+            height: fit-content;
+            flex-shrink: 0;
+        }
+        .badge.INFO { background: #58a6ff22; color: var(--accent-blue); }
+        .badge.WARNING { background: #f59e0b22; color: var(--accent-amber); }
+        .badge.CRITICAL { background: #f8514922; color: var(--accent-red); }
+        .notif-item .msg { font-size: 13px; }
+        .notif-item .ts { font-size: 11px; color: var(--text-muted); margin-top: 4px; }
+
+        /* ═══ GUIDELINE CARDS ═══ */
+        .guideline-card {
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            padding: 16px;
+            margin-bottom: 12px;
+        }
+        .guideline-card .level-badge {
+            font-size: 10px;
+            font-weight: 700;
+            text-transform: uppercase;
+            padding: 3px 8px;
+            border-radius: 4px;
+            margin-right: 8px;
+        }
+        .level-badge.l0 { background: #f8514933; color: var(--accent-red); }
+        .level-badge.l1 { background: #f59e0b33; color: var(--accent-amber); }
+        .level-badge.l2 { background: #58a6ff33; color: var(--accent-blue); }
+        .guideline-card pre {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 12px;
+            color: var(--text-secondary);
+            margin-top: 8px;
+            white-space: pre-wrap;
+        }
+
+        /* ═══ MODAL ═══ */
+        .modal-overlay {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(0,0,0,0.7);
+            z-index: 200;
+            justify-content: center;
+            align-items: center;
+        }
+        .modal-overlay.open { display: flex; }
+        .modal {
+            background: var(--bg-card);
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            padding: 24px;
+            min-width: 400px;
+            max-width: 500px;
+            box-shadow: var(--shadow);
+        }
+        .modal h3 { margin-bottom: 16px; }
+        .modal .form-row { margin-bottom: 10px; }
+    </style>
+</head>
+<body>
+    <!-- STATUS BAR -->
+    <div class="status-bar">
+        <div class="brand">
+            <span class="logo">🧠</span>
+            <div>
+                WhatsApp AI Kernel
+                <br><span class="sub">Command Center v1.0</span>
+            </div>
+        </div>
+        <div class="status-indicators">
+            <div class="indicator"><span id="wa-dot" class="dot amber"></span> <span id="wa-status">Initializing</span></div>
+            <div class="indicator">⏱️ <span id="uptime">0s</span></div>
+            <button class="kill-btn" id="kill-btn" onclick="toggleKillSwitch()">⏸ PAUSE ENGINE</button>
+        </div>
+    </div>
+
+    <!-- TAB NAV -->
+    <div class="tab-nav">
+        <button class="tab-btn active" onclick="switchTab('terminal')">🖥️ Live Terminal</button>
+        <button class="tab-btn" onclick="switchTab('telemetry')">📊 Brain Telemetry</button>
+        <button class="tab-btn" onclick="switchTab('notifications')">🔔 Notifications</button>
+        <button class="tab-btn" onclick="switchTab('db-calendar')">📅 Calendar</button>
+        <button class="tab-btn" onclick="switchTab('db-notes')">📝 Notes</button>
+        <button class="tab-btn" onclick="switchTab('db-reminders')">⏰ Reminders</button>
+        <button class="tab-btn" onclick="switchTab('contacts')">👥 Contacts & ACL</button>
+        <button class="tab-btn" onclick="switchTab('promptlab')">🧪 Prompt Lab</button>
+    </div>
+
+    <!-- LIVE TERMINAL -->
+    <div id="tab-terminal" class="tab-content active">
+        <div class="terminal-toolbar">
+            <input type="text" id="log-filter" placeholder="🔍 Filter logs..." oninput="filterLogs()">
+        </div>
+        <div id="terminal"></div>
+    </div>
+
+    <!-- BRAIN TELEMETRY -->
+    <div id="tab-telemetry" class="tab-content">
+        <div class="section-header"><h2>Model Waterfall Monitor</h2></div>
+        <div class="card-grid" id="telemetry-grid"></div>
+    </div>
+
+    <!-- NOTIFICATIONS -->
+    <div id="tab-notifications" class="tab-content">
+        <div class="section-header"><h2>Notification Desk</h2><button class="btn btn-sm btn-primary" onclick="loadNotifications()">↻ Refresh</button></div>
+        <div class="table-container" id="notif-feed"></div>
+    </div>
+
+    <!-- CALENDAR -->
+    <div id="tab-db-calendar" class="tab-content">
+        <div class="section-header"><h2>📅 Calendar Events</h2><button class="btn btn-sm btn-primary" onclick="openModal('calendar')">+ Add Event</button></div>
+        <div class="table-container" id="calendar-table"></div>
+    </div>
+
+    <!-- NOTES -->
+    <div id="tab-db-notes" class="tab-content">
+        <div class="section-header"><h2>📝 User Notes</h2><button class="btn btn-sm btn-primary" onclick="openModal('notes')">+ Add Note</button></div>
+        <div class="table-container" id="notes-table"></div>
+    </div>
+
+    <!-- REMINDERS -->
+    <div id="tab-db-reminders" class="tab-content">
+        <div class="section-header"><h2>⏰ Reminders</h2></div>
+        <div class="table-container" id="reminders-table"></div>
+    </div>
+
+    <!-- CONTACTS & ACL -->
+    <div id="tab-contacts" class="tab-content">
+        <div class="section-header"><h2>👥 Contact & Cohort Manager</h2><button class="btn btn-sm btn-primary" onclick="openModal('contact')">+ Add Contact</button></div>
+        <div class="table-container" id="contacts-table"></div>
+    </div>
+
+    <!-- PROMPT LAB -->
+    <div id="tab-promptlab" class="tab-content">
+        <div class="section-header"><h2>🧪 Prompt Lab — Guideline Cascade</h2><button class="btn btn-sm btn-primary" onclick="openModal('guideline')">+ Add Guideline</button></div>
+        <div id="guidelines-list"></div>
+    </div>
+
+    <!-- MODAL -->
+    <div class="modal-overlay" id="modal-overlay" onclick="if(event.target===this)closeModal()">
+        <div class="modal" id="modal-body"></div>
+    </div>
+
+    <script>
+    let socket = null;
+    let allLogs = [];
+    let autoScroll = true;
+
+    // Safe socket init — don't let it kill the whole page
+    try {
+        socket = io();
+    } catch(e) {
+        console.error('Socket.io client not loaded:', e);
+    }
+
+    // ═══ SOCKET EVENTS ═══
+    if (socket) {
+    socket.on('status', (state) => {
+        const dot = document.getElementById('wa-dot');
+        const label = document.getElementById('wa-status');
+        const btn = document.getElementById('kill-btn');
+        if (state.whatsapp === 'connected') { dot.className = 'dot green'; label.textContent = 'Connected'; }
+        else if (state.whatsapp === 'disconnected' || state.whatsapp === 'auth_required') { dot.className = 'dot red'; label.textContent = state.whatsapp === 'auth_required' ? 'QR Required' : 'Disconnected'; }
+        else { dot.className = 'dot amber'; label.textContent = 'Initializing'; }
+        if (state.paused) { btn.className = 'kill-btn paused'; btn.textContent = '▶ RESUME ENGINE'; }
+        else { btn.className = 'kill-btn'; btn.textContent = '⏸ PAUSE ENGINE'; }
+    });
+
+    socket.on('log', (entry) => {
+        allLogs.push(entry);
+        if (allLogs.length > 500) allLogs.shift();
+        appendLog(entry);
+    });
+
+    socket.on('log:history', (logs) => {
+        allLogs = logs;
+        const terminal = document.getElementById('terminal');
+        terminal.innerHTML = '';
+        logs.forEach(l => appendLog(l));
+    });
+
+    socket.on('qr', (qr) => {
+        // Show QR in terminal
+        appendLog({ timestamp: new Date().toISOString(), level: 'info', text: '🔐 QR CODE RECEIVED — scan with WhatsApp' });
+    });
+
+    socket.on('notification', (n) => {
+        // Pulse the notification tab
+        document.querySelector('[onclick="switchTab(\'notifications\')"]').style.color = 'var(--accent-amber)';
+    });
+    } // end if(socket)
+
+    // ═══ LOG RENDERING ═══
+    function appendLog(entry) {
+        const filter = document.getElementById('log-filter').value.toLowerCase();
+        if (filter && !entry.text.toLowerCase().includes(filter)) return;
+        const terminal = document.getElementById('terminal');
+        const div = document.createElement('div');
+        div.className = `log-line ${entry.level}`;
+        const ts = new Date(entry.timestamp).toLocaleTimeString();
+        div.innerHTML = `<span class="ts">${ts}</span><span class="msg">${escapeHtml(entry.text)}</span>`;
+        terminal.appendChild(div);
+        if (autoScroll) terminal.scrollTop = terminal.scrollHeight;
+    }
+
+    function filterLogs() {
+        const terminal = document.getElementById('terminal');
+        terminal.innerHTML = '';
+        allLogs.forEach(l => appendLog(l));
+    }
+
+    function escapeHtml(text) {
+        return text.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    }
+
+    // ═══ TAB SWITCHING ═══
+    function switchTab(name) {
+        document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
+        document.querySelectorAll('.tab-btn').forEach(b => { b.classList.remove('active'); b.style.color = ''; });
+        document.getElementById('tab-' + name).classList.add('active');
+        event.target.classList.add('active');
+        // Load data for tab
+        if (name === 'telemetry') loadTelemetry();
+        if (name === 'notifications') loadNotifications();
+        if (name === 'db-calendar') loadCalendar();
+        if (name === 'db-notes') loadNotes();
+        if (name === 'db-reminders') loadReminders();
+        if (name === 'contacts') loadContacts();
+        if (name === 'promptlab') loadGuidelines();
+    }
+
+    // ═══ UPTIME ═══
+    setInterval(() => {
+        fetch('/api/status').then(r => r.json()).then(d => {
+            const s = d.uptime_seconds;
+            const h = Math.floor(s/3600), m = Math.floor((s%3600)/60), sec = s%60;
+            document.getElementById('uptime').textContent = `${h}h ${m}m ${sec}s`;
+        }).catch(()=>{});
+    }, 1000);
+
+    // ═══ KILL SWITCH ═══
+    async function toggleKillSwitch() {
+        await fetch('/api/killswitch', { method: 'POST' });
+    }
+
+    // ═══ TELEMETRY ═══
+    async function loadTelemetry() {
+        const data = await fetch('/api/telemetry').then(r => r.json());
+        const grid = document.getElementById('telemetry-grid');
+        if (data.length === 0) { grid.innerHTML = '<p style="color:var(--text-secondary)">No model activity recorded yet. Send a WhatsApp message to generate telemetry.</p>'; return; }
+        grid.innerHTML = data.map(m => {
+            const successRate = m.requests_today > 0 ? Math.round((m.successes / m.requests_today) * 100) : 0;
+            const barColor = successRate > 80 ? 'green' : successRate > 50 ? 'amber' : 'red';
+            return `<div class="card">
+                <h3>🤖 ${m.model}</h3>
+                <div class="stat">${m.requests_today}</div><div class="stat-label">Requests Today</div>
+                <div style="margin-top:12px">
+                    <div class="stat-row"><span class="label">Successes</span><span style="color:var(--accent-green)">${m.successes}</span></div>
+                    <div class="stat-row"><span class="label">Failures</span><span style="color:var(--accent-red)">${m.failures}</span></div>
+                    <div class="stat-row"><span class="label">Fallbacks</span><span>${m.fallback_count}</span></div>
+                    <div class="stat-row"><span class="label">Avg Latency</span><span>${m.avg_latency_ms}ms</span></div>
+                    <div class="stat-row"><span class="label">Tokens Today</span><span>${m.tokens_today}</span></div>
+                    <div class="stat-row"><span class="label">Last Used</span><span style="font-size:11px">${m.last_used ? new Date(m.last_used).toLocaleTimeString() : '-'}</span></div>
+                </div>
+                <div class="waterfall-bar"><div class="fill ${barColor}" style="width:${successRate}%"></div></div>
+                <div style="text-align:right;font-size:11px;color:var(--text-muted);margin-top:4px">${successRate}% success</div>
+            </div>`;
+        }).join('');
+    }
+
+    // ═══ NOTIFICATIONS ═══
+    async function loadNotifications() {
+        const data = await fetch('/api/logs?limit=100').then(r => r.json());
+        document.getElementById('notif-feed').innerHTML = data.length === 0
+            ? '<p style="padding:20px;color:var(--text-secondary)">No notifications yet.</p>'
+            : data.map(n => `<div class="notif-item">
+                <span class="badge ${n.level}">${n.level}</span>
+                <div><div class="msg">${escapeHtml(n.message || '')}</div><div class="ts">${new Date(n.timestamp).toLocaleString()}</div></div>
+            </div>`).join('');
+    }
+
+    // ═══ CALENDAR ═══
+    async function loadCalendar() {
+        const data = await fetch('/api/calendar').then(r => r.json());
+        document.getElementById('calendar-table').innerHTML = `<table class="data-table">
+            <thead><tr><th>Time</th><th>Title</th><th>Title Alias</th><th>Notes</th><th>Row Sec</th><th>Title Sec</th><th>Actions</th></tr></thead>
+            <tbody>${data.map(r => `<tr>
+                <td>${r.time||''}</td><td>${escapeHtml(r.title||'')}</td>
+                <td style="color:var(--accent-amber);font-style:italic">${escapeHtml(r.title_alias||'—')}</td>
+                <td>${escapeHtml(r.notes||'')}</td>
+                <td>${secBadge(r.row_sec)}</td><td>${secBadge(r.title_sec)}</td>
+                <td><button class="btn btn-sm btn-danger" onclick="deleteRow('calendar','${r.id}')">✕</button>
+                <button class="btn btn-sm" style="background:var(--accent-blue);color:#fff" onclick="editSecurity('calendar_events','${r.id}')">🔒</button></td>
+            </tr>`).join('')}</tbody></table>`;
+    }
+
+    // ═══ NOTES ═══
+    async function loadNotes() {
+        const data = await fetch('/api/notes').then(r => r.json());
+        document.getElementById('notes-table').innerHTML = `<table class="data-table">
+            <thead><tr><th>Topic</th><th>Topic Alias</th><th>Content</th><th>Row Sec</th><th>Topic Sec</th><th>Actions</th></tr></thead>
+            <tbody>${data.map(r => `<tr>
+                <td>${escapeHtml(r.topic||'')}</td>
+                <td style="color:var(--accent-amber);font-style:italic">${escapeHtml(r.topic_alias||'—')}</td>
+                <td>${escapeHtml(r.content||'')}</td>
+                <td>${secBadge(r.row_sec)}</td><td>${secBadge(r.topic_sec)}</td>
+                <td><button class="btn btn-sm btn-danger" onclick="deleteRow('notes','${r.id}')">✕</button>
+                <button class="btn btn-sm" style="background:var(--accent-blue);color:#fff" onclick="editSecurity('user_notes','${r.id}')">🔒</button></td>
+            </tr>`).join('')}</tbody></table>`;
+    }
+
+    // ═══ REMINDERS ═══
+    async function loadReminders() {
+        const data = await fetch('/api/reminders').then(r => r.json());
+        document.getElementById('reminders-table').innerHTML = `<table class="data-table">
+            <thead><tr><th>Remind At</th><th>Message</th><th>Status</th><th>Chat</th><th>Actions</th></tr></thead>
+            <tbody>${data.map(r => `<tr>
+                <td>${new Date(r.remind_at).toLocaleString()}</td><td>${escapeHtml(r.message)}</td>
+                <td><span class="sec-badge ${r.status==='sent'?'global':'cohort'}">${r.status}</span></td>
+                <td style="font-size:11px">${r.chat_id?.substring(0,15)||''}...</td>
+                <td><button class="btn btn-sm btn-danger" onclick="deleteRow('reminders','${r.id}')">✕</button></td>
+            </tr>`).join('')}</tbody></table>`;
+    }
+
+    // ═══ CONTACTS ═══
+    async function loadContacts() {
+        const data = await fetch('/api/contacts').then(r => r.json());
+        document.getElementById('contacts-table').innerHTML = `<table class="data-table">
+            <thead><tr><th>Phone</th><th>Name</th><th>Cohorts</th><th>Actions</th></tr></thead>
+            <tbody>${data.map(r => {
+                let cohorts = [];
+                try { cohorts = JSON.parse(r.assigned_cohorts || '[]'); } catch(e){}
+                return `<tr>
+                    <td>${r.phone_number}</td><td>${escapeHtml(r.name||'')}</td>
+                    <td>${cohorts.map(c => `<span class="cohort-tag">${c}</span>`).join(' ')}</td>
+                    <td>
+                        <button class="btn btn-sm btn-primary" onclick="addCohortPrompt('${r.phone_number}')">+ Tag</button>
+                        <button class="btn btn-sm btn-danger" onclick="deleteContact('${r.phone_number}')">✕</button>
+                    </td>
+                </tr>`;
+            }).join('')}</tbody></table>`;
+    }
+
+    // ═══ GUIDELINES ═══
+    async function loadGuidelines() {
+        const data = await fetch('/api/guidelines').then(r => r.json());
+        const levels = ['🔴 Level 0 — Global Guardrails', '🟡 Level 1 — Domain Rules', '🔵 Level 2 — Entity Context'];
+        document.getElementById('guidelines-list').innerHTML = data.length === 0
+            ? '<p style="color:var(--text-secondary)">No guidelines configured yet. Add guidelines to control the AI\'s behavior per group or person.</p>'
+            : data.map(g => `<div class="guideline-card">
+                <span class="level-badge l${g.level}">${levels[g.level] || 'Unknown'}</span>
+                ${g.target_name ? `<strong>${g.target_name}</strong>` : ''}
+                <pre>${escapeHtml(g.guidelines_text)}</pre>
+                <div style="margin-top:8px;text-align:right">
+                    <button class="btn btn-sm btn-danger" onclick="deleteGuideline('${g.id}')">Delete</button>
+                </div>
+            </div>`).join('');
+    }
+
+    // ═══ HELPERS ═══
+    function secBadge(val) {
+        if (!val) return '<span class="sec-badge null">🔓 null</span>';
+        if (val === 'global') return '<span class="sec-badge global">🌍 global</span>';
+        if (val === 'internal') return '<span class="sec-badge internal">🔒 internal</span>';
+        return `<span class="sec-badge cohort">👥 ${val}</span>`;
+    }
+
+    async function deleteRow(table, id) {
+        if (!confirm('Delete this row?')) return;
+        await fetch(`/api/${table}/${id}`, { method: 'DELETE' });
+        if (table === 'calendar') loadCalendar();
+        if (table === 'notes') loadNotes();
+        if (table === 'reminders') loadReminders();
+    }
+
+    async function deleteContact(phone) {
+        if (!confirm('Delete this contact?')) return;
+        await fetch(`/api/contacts/${encodeURIComponent(phone)}`, { method: 'DELETE' });
+        loadContacts();
+    }
+
+    async function deleteGuideline(id) {
+        if (!confirm('Delete this guideline?')) return;
+        await fetch(`/api/guidelines/${id}`, { method: 'DELETE' });
+        loadGuidelines();
+    }
+
+    async function addCohortPrompt(phone) {
+        const cohort = prompt('Enter cohort tag to add (e.g. @close_friends):');
+        if (!cohort) return;
+        await fetch(`/api/contacts/${encodeURIComponent(phone)}/cohorts`, {
+            method: 'POST', headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({ action: 'add', cohort })
+        });
+        loadContacts();
+    }
+
+    async function editSecurity(table, id) {
+        const colType = prompt('What to edit?\n1. Security tag (_sec column)\n2. Alias (masked value)\nEnter 1 or 2:');
+        if (colType === '1') {
+            const col = prompt('Enter _sec column name (e.g. title_sec, row_sec, notes_sec, topic_sec):');
+            if (!col || !col.endsWith('_sec')) return alert('Column must end with _sec');
+            const val = prompt(`Set value for ${col}\n\nTier 1 (Global): "global"\nTier 2 (All Personal): "@personal_chats"\nTier 2 (All Groups): "@group_chats"\nTier 3 (Entity): e.g. "+919876543210" or "group_college"\nTier 4 (Internal): leave empty\n\nValue:`);
+            await fetch(`/api/data/${table}/${id}/security`, {
+                method: 'PUT', headers: {'Content-Type':'application/json'},
+                body: JSON.stringify({ [col]: val || null })
+            });
+        } else if (colType === '2') {
+            const col = prompt('Enter _alias column name (e.g. title_alias, notes_alias, topic_alias, content_alias):');
+            if (!col || !col.endsWith('_alias')) return alert('Column must end with _alias');
+            const val = prompt(`Set alias for ${col} (this is shown when access is denied, e.g. "Busy / Personal Time"):`);
+            await fetch(`/api/data/${table}/${id}/security`, {
+                method: 'PUT', headers: {'Content-Type':'application/json'},
+                body: JSON.stringify({ [col]: val || null })
+            });
+        }
+        if (table === 'calendar_events') loadCalendar();
+        if (table === 'user_notes') loadNotes();
+    }
+
+    // ═══ MODALS ═══
+    function openModal(type) {
+        const body = document.getElementById('modal-body');
+        if (type === 'calendar') {
+            body.innerHTML = `<h3>Add Calendar Event</h3>
+                <div class="form-row"><input id="m-time" placeholder="Time (e.g. 2026-03-30 14:00)"></div>
+                <div class="form-row"><input id="m-title" placeholder="Title (real, secret title)"></div>
+                <div class="form-row"><input id="m-title-alias" placeholder="Title Alias (public mask, e.g. 'Busy / Personal Time')"></div>
+                <div class="form-row"><textarea id="m-notes" placeholder="Notes (optional)"></textarea></div>
+                <div class="form-row"><select id="m-titlesec">
+                    <option value="">Title Security — Tier 4 (Internal Only)</option>
+                    <option value="global">Tier 1 — Global (everyone sees real title)</option>
+                    <option value="@personal_chats">Tier 2 — All Personal Chats</option>
+                    <option value="@group_chats">Tier 2 — All Group Chats</option>
+                    <option value="custom">Tier 3 — Entity-Bound (enter below)</option>
+                </select></div>
+                <div class="form-row"><input id="m-rowsec" placeholder="Entity/Cohort (for Tier 3, e.g. +919999 or @close_friends)"></div>
+                <button class="btn btn-primary" onclick="submitCalendar()">Save Event</button>`;
+        } else if (type === 'notes') {
+            body.innerHTML = `<h3>Add Note</h3>
+                <div class="form-row"><input id="m-topic" placeholder="Topic"></div>
+                <div class="form-row"><textarea id="m-content" placeholder="Content"></textarea></div>
+                <div class="form-row"><input id="m-rowsec" placeholder="row_sec (optional)"></div>
+                <button class="btn btn-primary" onclick="submitNote()">Save Note</button>`;
+        } else if (type === 'contact') {
+            body.innerHTML = `<h3>Add Contact</h3>
+                <div class="form-row"><input id="m-phone" placeholder="Phone (+91...)"></div>
+                <div class="form-row"><input id="m-name" placeholder="Name"></div>
+                <div class="form-row"><input id="m-cohorts" placeholder="Cohorts (comma-separated, e.g. @close_friends,@devs)"></div>
+                <button class="btn btn-primary" onclick="submitContact()">Save Contact</button>`;
+        } else if (type === 'guideline') {
+            body.innerHTML = `<h3>Add Guideline</h3>
+                <div class="form-row"><select id="m-level">
+                    <option value="0">Level 0 — Global Guardrails</option>
+                    <option value="1">Level 1 — Domain Rules</option>
+                    <option value="2">Level 2 — Entity Context</option>
+                </select></div>
+                <div class="form-row"><input id="m-target-name" placeholder="Target name (for Level 2, e.g. 'College Group')"></div>
+                <div class="form-row"><input id="m-target-id" placeholder="Target chat ID (for Level 2, optional)"></div>
+                <div class="form-row"><textarea id="m-guidelines" placeholder="Guidelines text..."></textarea></div>
+                <button class="btn btn-primary" onclick="submitGuideline()">Save Guideline</button>`;
+        }
+        document.getElementById('modal-overlay').classList.add('open');
+    }
+
+    function closeModal() { document.getElementById('modal-overlay').classList.remove('open'); }
+
+    async function submitCalendar() {
+        const titleSecSelect = document.getElementById('m-titlesec').value;
+        const rowSec = document.getElementById('m-rowsec').value;
+        // If custom entity-bound, use the rowsec field for title_sec too
+        const titleSec = titleSecSelect === 'custom' ? (rowSec || null) : (titleSecSelect || null);
+        await fetch('/api/calendar', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({
+            time: document.getElementById('m-time').value, 
+            title: document.getElementById('m-title').value,
+            title_alias: document.getElementById('m-title-alias').value || null,
+            notes: document.getElementById('m-notes').value, 
+            title_sec: titleSec,
+            row_sec: rowSec || null
+        })}); closeModal(); loadCalendar();
+    }
+    async function submitNote() {
+        await fetch('/api/notes', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({
+            topic: document.getElementById('m-topic').value, content: document.getElementById('m-content').value,
+            row_sec: document.getElementById('m-rowsec').value || null
+        })}); closeModal(); loadNotes();
+    }
+    async function submitContact() {
+        const cohorts = document.getElementById('m-cohorts').value.split(',').map(s=>s.trim()).filter(Boolean);
+        await fetch('/api/contacts', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({
+            phone_number: document.getElementById('m-phone').value, name: document.getElementById('m-name').value,
+            assigned_cohorts: cohorts
+        })}); closeModal(); loadContacts();
+    }
+    async function submitGuideline() {
+        await fetch('/api/guidelines', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({
+            level: parseInt(document.getElementById('m-level').value),
+            target_name: document.getElementById('m-target-name').value || null,
+            target_id: document.getElementById('m-target-id').value || null,
+            guidelines_text: document.getElementById('m-guidelines').value
+        })}); closeModal(); loadGuidelines();
+    }
+    </script>
+</body>
+</html>
